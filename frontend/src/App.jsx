@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createClient } from '@supabase/supabase-js';
 import {
   Clock, DollarSign, Calendar, FileText, Settings, Eye, EyeOff,
   CheckCircle2, XCircle, AlertCircle, Plus, Trash2, Edit3, Printer,
-  ShieldCheck, Lock, User, Briefcase, LogOut, Sparkles, Check, X,
-  Building2, ChevronLeft, ChevronRight, Coffee, BadgeCheck, LogIn
+  ShieldCheck, Lock, User, Briefcase, LogOut, Check,
+  Building2, Coffee, BadgeCheck
 } from 'lucide-react';
 
-const API_URL = 'http://localhost:3001/api';
+// --- CONEXÃO COM SUPABASE ---
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 // --- UTILITÁRIOS DE TEMPO E FORMATAÇÃO ---
 const timeToMinutes = (timeStr) => {
@@ -71,7 +75,7 @@ const getDefaultShiftForDate = (dateStr) => {
 
 // --- MOTOR DE CÁLCULO DE JORNADA ---
 const calculateRecordMetrics = (record, profile) => {
-  const dailyTarget = Number(profile.dailyHoursMinutes) || 480;
+  const dailyTarget = Number(profile.dailyHoursMinutes) || 240;
   const hasBreak = dailyTarget > 240;
   const tolerance = profile.cltTolerance ? 10 : 0;
 
@@ -151,10 +155,10 @@ const calculateRecordMetrics = (record, profile) => {
 
 // --- COMPONENTE PRINCIPAL ---
 export default function App() {
-  const [token, setToken] = useState(() => localStorage.getItem('ponto_jwt_token') || '');
+  const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [records, setRecords] = useState([]);
-  const [loading, setLoading] = useState(Boolean(localStorage.getItem('ponto_jwt_token')));
+  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [hideSalary, setHideSalary] = useState(false);
 
@@ -181,29 +185,31 @@ export default function App() {
     setTimeout(() => setFeedbackMsg(null), 3500);
   };
 
-  // Carregar dados do usuário e pontos do MySQL
-  const fetchUserData = async (currentToken) => {
+  // Carregar perfil e pontos do Supabase
+  const fetchUserData = async (user) => {
     try {
-      const resMe = await fetch(`${API_URL}/me`, {
-        headers: { Authorization: `Bearer ${currentToken}` },
-      });
-      if (!resMe.ok) throw new Error('Sessão expirada');
-      const dataMe = await resMe.json();
+      const { data: contrato, error: errContrato } = await supabase
+        .from('perfis_contrato')
+        .select('*')
+        .eq('user_id', user.id)
+        .single();
 
-      const dailyMins = Number(dataMe.carga_horaria_diaria_minutos);
+      if (errContrato) throw errContrato;
+
+      const dailyMins = Number(contrato.carga_horaria_diaria_minutos);
       setProfile({
-        name: dataMe.nome_completo,
-        email: dataMe.email,
-        cpf: formatCPF(dataMe.cpf),
-        baseSalary: Number(dataMe.salario_base),
-        monthlyHours: Number(dataMe.carga_horaria_mensal),
+        name: contrato.nome_completo,
+        email: user.email,
+        cpf: formatCPF(contrato.cpf),
+        baseSalary: Number(contrato.salario_base),
+        monthlyHours: Number(contrato.carga_horaria_mensal),
         dailyHoursMinutes: dailyMins,
-        companyPaysOvertime: Boolean(dataMe.empresa_paga_hora_extra),
-        overtimePercent: Number(dataMe.percentual_hora_extra),
-        breakMode: dataMe.modo_intervalo === 'AUTOMATICO' ? 'AUTO' : 'MANUAL',
-        autoBreakStart: String(dataMe.almoco_saida_padrao || '12:00:00').slice(0, 5),
-        autoBreakEnd: String(dataMe.almoco_volta_padrao || '13:00:00').slice(0, 5),
-        cltTolerance: Boolean(dataMe.tolerancia_clt_ativa),
+        companyPaysOvertime: Boolean(contrato.empresa_paga_hora_extra),
+        overtimePercent: Number(contrato.percentual_hora_extra),
+        breakMode: contrato.modo_intervalo === 'AUTOMATICO' ? 'AUTO' : 'MANUAL',
+        autoBreakStart: String(contrato.almoco_saida_padrao || '12:00:00').slice(0, 5),
+        autoBreakEnd: String(contrato.almoco_volta_padrao || '13:00:00').slice(0, 5),
+        cltTolerance: Boolean(contrato.tolerancia_clt_ativa),
       });
 
       if (dailyMins <= 240) {
@@ -212,12 +218,16 @@ export default function App() {
         setFormSai2(shift.sai);
       }
 
-      const resPontos = await fetch(`${API_URL}/pontos`, {
-        headers: { Authorization: `Bearer ${currentToken}` },
-      });
-      const dataPontos = await resPontos.json();
+      const { data: pontos, error: errPontos } = await supabase
+        .from('registros_ponto')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('data_registro', { ascending: true });
+
+      if (errPontos) throw errPontos;
+
       setRecords(
-        dataPontos.map((r) => ({
+        (pontos || []).map((r) => ({
           id: r.id,
           date: String(r.data_registro).slice(0, 10),
           status: r.status_dia,
@@ -230,19 +240,37 @@ export default function App() {
         }))
       );
     } catch (err) {
-      localStorage.removeItem('ponto_jwt_token');
-      setToken('');
-      setProfile(null);
+      console.error(err);
+      showToast('Erro ao carregar dados do Supabase.', 'error');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (token) {
-      fetchUserData(token);
-    }
-  }, [token]);
+    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
+      setSession(currentSession);
+      if (currentSession?.user) {
+        fetchUserData(currentSession.user);
+      } else {
+        setLoading(false);
+      }
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+      if (newSession?.user) {
+        setLoading(true);
+        fetchUserData(newSession.user);
+      } else {
+        setProfile(null);
+        setRecords([]);
+        setLoading(false);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
 
   // Cálculos do mês selecionado
   const monthSummary = useMemo(() => {
@@ -309,11 +337,12 @@ export default function App() {
 
   const handleSaveRecord = async (e) => {
     e.preventDefault();
-    if (!formDate) return;
+    if (!formDate || !session?.user) return;
 
     const hasBreak = Number(profile.dailyHoursMinutes) > 240;
     const isAuto = hasBreak && profile.breakMode === 'AUTO';
     const payload = {
+      user_id: session.user.id,
       data_registro: formDate,
       status_dia: formStatus,
       entrada_1: formStatus === 'NORMAL' ? formEnt1 : null,
@@ -325,25 +354,20 @@ export default function App() {
     };
 
     try {
-      const res = await fetch(`${API_URL}/pontos`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
-      });
+      const { error } = await supabase
+        .from('registros_ponto')
+        .upsert(payload, { onConflict: 'user_id,data_registro' });
 
-      if (!res.ok) throw new Error('Falha ao salvar ponto');
+      if (error) throw error;
 
-      await fetchUserData(token);
+      await fetchUserData(session.user);
       setSelectedMonth(formDate.slice(0, 7));
       setEditingRecordId(null);
       setFormObs('');
       setFormOvertimeAuth(false);
-      showToast('Registro salvo com sucesso!');
+      showToast('Registro salvo na nuvem!');
     } catch (err) {
-      showToast('Erro ao salvar no servidor. Verifique se o backend está rodando.', 'error');
+      showToast('Erro ao salvar registro no Supabase.', 'error');
     }
   };
 
@@ -363,43 +387,34 @@ export default function App() {
 
   const handleDeleteRecord = async (id) => {
     try {
-      await fetch(`${API_URL}/pontos/${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      await fetchUserData(token);
+      const { error } = await supabase
+        .from('registros_ponto')
+        .delete()
+        .eq('id', id);
+
+      if (error) throw error;
+      await fetchUserData(session.user);
       showToast('Registro excluído.');
     } catch (err) {
       showToast('Erro ao excluir registro.', 'error');
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('ponto_jwt_token');
-    setToken('');
-    setProfile(null);
-    setRecords([]);
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
   };
 
   if (loading) {
     return (
       <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center text-[#0F4C81] font-semibold">
-        Carregando dados do servidor...
+        Conectando ao Supabase...
       </div>
     );
   }
 
   // Tela de Login / Cadastro se não estiver autenticado
-  if (!token || !profile) {
-    return (
-      <AuthScreen
-        onAuthSuccess={(newToken) => {
-          localStorage.setItem('ponto_jwt_token', newToken);
-          setLoading(true);
-          setToken(newToken);
-        }}
-      />
-    );
+  if (!session || !profile) {
+    return <AuthScreen />;
   }
 
   const hasBreak = Number(profile.dailyHoursMinutes) > 240;
@@ -427,7 +442,7 @@ export default function App() {
             <div>
               <h1 className="font-bold text-lg tracking-tight leading-none">Meu Ponto Web</h1>
               <span className="text-[11px] text-blue-200 uppercase tracking-wider font-medium">
-                Central do Colaborador • MySQL Conectado
+                Central do Colaborador • Nuvem Conectada
               </span>
             </div>
           </div>
@@ -842,16 +857,6 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-blue-50/70 border border-blue-100 rounded-lg text-xs">
                       <span className="text-slate-600">
                         Prévia do dia: <strong>{minutesToTime(currentEntryPreview.workedMinutes)}h</strong> trabalhadas
-                        {formStatus === 'NORMAL' && hasBreak && profile.breakMode === 'AUTO' && (
-                          <span className="text-slate-500">
-                            {' '}
-                            (intervalo auto:{' '}
-                            {currentEntryPreview.isAutoBreakApplied
-                              ? `-${minutesToTime(currentEntryPreview.effectiveBreakMinutes)}h`
-                              : 'não descontado'}
-                            )
-                          </span>
-                        )}
                       </span>
                       <div className="flex items-center gap-3">
                         <span
@@ -1182,13 +1187,9 @@ export default function App() {
               profile={profile}
               onSave={async (updated) => {
                 try {
-                  const res = await fetch(`${API_URL}/contrato`, {
-                    method: 'PUT',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      Authorization: `Bearer ${token}`,
-                    },
-                    body: JSON.stringify({
+                  const { error } = await supabase
+                    .from('perfis_contrato')
+                    .update({
                       nome_completo: updated.name,
                       cpf: updated.cpf,
                       salario_base: updated.baseSalary,
@@ -1200,10 +1201,11 @@ export default function App() {
                       modo_intervalo: updated.breakMode === 'AUTO' ? 'AUTOMATICO' : 'MANUAL',
                       almoco_saida_padrao: `${updated.autoBreakStart}:00`,
                       almoco_volta_padrao: `${updated.autoBreakEnd}:00`,
-                    }),
-                  });
-                  if (!res.ok) throw new Error();
-                  await fetchUserData(token);
+                    })
+                    .eq('user_id', session.user.id);
+
+                  if (error) throw error;
+                  await fetchUserData(session.user);
                   showToast('Contrato atualizado!');
                 } catch {
                   showToast('Erro ao atualizar contrato.', 'error');
@@ -1217,8 +1219,8 @@ export default function App() {
   );
 }
 
-// --- TELA DE LOGIN / CADASTRO REAL NO MYSQL ---
-function AuthScreen({ onAuthSuccess }) {
+// --- TELA DE LOGIN / CADASTRO DIRETO NO SUPABASE ---
+function AuthScreen() {
   const [isRegister, setIsRegister] = useState(true);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -1246,42 +1248,34 @@ function AuthScreen({ onAuthSuccess }) {
 
     try {
       if (!isRegister) {
-        const res = await fetch(`${API_URL}/auth/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, senha: password }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.erro || 'Erro ao entrar');
-        onAuthSuccess(data.token);
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
         return;
       }
 
+      const { data: authData, error: signUpError } = await supabase.auth.signUp({ email, password });
+      if (signUpError) throw signUpError;
+      if (!authData?.user) throw new Error('Não foi possível criar o usuário.');
+
       const [dh, dm] = dailyHours.split(':').map(Number);
-      const res = await fetch(`${API_URL}/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nome_completo: name,
-          email,
-          senha: password,
-          cpf,
-          salario_base: Number(baseSalary),
-          carga_horaria_mensal: Number(monthlyHours),
-          carga_horaria_diaria_minutos: dh * 60 + (dm || 0),
-          tolerancia_clt_ativa: cltTolerance,
-          empresa_paga_hora_extra: companyPaysOvertime,
-          percentual_hora_extra: Number(overtimePercent),
-          modo_intervalo: breakMode === 'AUTO' ? 'AUTOMATICO' : 'MANUAL',
-          almoco_saida_padrao: `${autoBreakStart}:00`,
-          almoco_volta_padrao: `${autoBreakEnd}:00`,
-        }),
+      const { error: profileError } = await supabase.from('perfis_contrato').insert({
+        user_id: authData.user.id,
+        nome_completo: name,
+        cpf,
+        salario_base: Number(baseSalary),
+        carga_horaria_mensal: Number(monthlyHours),
+        carga_horaria_diaria_minutos: dh * 60 + (dm || 0),
+        tolerancia_clt_ativa: cltTolerance,
+        empresa_paga_hora_extra: companyPaysOvertime,
+        percentual_hora_extra: Number(overtimePercent),
+        modo_intervalo: breakMode === 'AUTO' ? 'AUTOMATICO' : 'MANUAL',
+        almoco_saida_padrao: `${autoBreakStart}:00`,
+        almoco_volta_padrao: `${autoBreakEnd}:00`,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detalhe || data.erro || 'Erro ao cadastrar');
-      onAuthSuccess(data.token);
+
+      if (profileError) throw profileError;
     } catch (err) {
-      setErrorMsg(err.message);
+      setErrorMsg(err.message || 'Erro na autenticação');
     } finally {
       setSubmitting(false);
     }
@@ -1298,7 +1292,7 @@ function AuthScreen({ onAuthSuccess }) {
             <h1 className="text-xl font-bold">Meu Ponto Web — Central do Colaborador</h1>
           </div>
           <p className="text-blue-100 text-sm">
-            Conectado ao MySQL com criptografia AES-256 para proteger seu salário e CPF.
+            Conectado à nuvem com segurança por usuário (RLS).
           </p>
         </div>
 
@@ -1398,9 +1392,10 @@ function AuthScreen({ onAuthSuccess }) {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Senha *</label>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Senha (mín. 6 dígitos) *</label>
                     <input
                       type="password"
+                      minLength={6}
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -1416,7 +1411,7 @@ function AuthScreen({ onAuthSuccess }) {
                     <Lock className="w-4 h-4" /> 2. Remuneração Confidencial
                   </h2>
                   <span className="text-[11px] bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-medium flex items-center gap-1">
-                    <Lock className="w-3 h-3" /> Criptografado com AES-256 no MySQL
+                    <Lock className="w-3 h-3" /> Protegido por RLS
                   </span>
                 </div>
 
@@ -1596,11 +1591,7 @@ function AuthScreen({ onAuthSuccess }) {
             disabled={submitting}
             className="w-full bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-bold py-3 rounded-xl text-sm transition shadow-sm cursor-pointer disabled:opacity-60"
           >
-            {submitting
-              ? 'Salvando...'
-              : isRegister
-              ? 'Salvar'
-              : 'Entrar'}
+            {submitting ? 'Salvando...' : isRegister ? 'Salvar' : 'Entrar'}
           </button>
         </form>
       </div>
@@ -1646,10 +1637,10 @@ function SettingsForm({ profile, onSave }) {
       <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
         <div>
           <h3 className="font-bold text-slate-800 text-base">Dados Contratuais & Regras de Cálculo</h3>
-          <p className="text-xs text-slate-500">Salário e CPF são gravados com AES_ENCRYPT no MySQL.</p>
+          <p className="text-xs text-slate-500">Seus dados ficam protegidos por Row Level Security (RLS).</p>
         </div>
         <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
-          <Lock className="w-3 h-3" /> Salário Criptografado
+          <Lock className="w-3 h-3" /> Protegido
         </span>
       </div>
 
