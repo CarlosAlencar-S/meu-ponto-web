@@ -7,21 +7,67 @@ import {
   Building2, Coffee, BadgeCheck, KeyRound, AlertTriangle, Mail, ArrowLeft, PlayCircle
 } from 'lucide-react';
 
-// --- CREDENCIAIS DA CONTA DE DEMONSTRAÇÃO (1 CLIQUE) ---
-const DEMO_USER = {
-  email: 'teste@meupontoweb.com',
-  password: 'Teste@2026Demo',
-  name: 'Colaborador Visitante (Demo)',
-  cpf: '000.000.000-00',
-  baseSalary: 2800.0,
-  monthlyHours: 220,
-  dailyHoursMinutes: 480, // 08:00
-  companyPaysOvertime: true,
-  overtimePercent: 50,
-  breakMode: 'AUTOMATICO',
-  autoBreakStart: '12:00:00',
-  autoBreakEnd: '13:00:00',
-  cltTolerance: true,
+// --- DADOS INICIAIS DA CONTA TESTE (SANDBOX EM MEMÓRIA - ZERA AO SAIR) ---
+const createDemoState = () => {
+  const now = new Date();
+  const formatOffsetDate = (daysAgo) => {
+    const d = new Date(now);
+    d.setDate(now.getDate() - daysAgo);
+    return d.toISOString().split('T')[0];
+  };
+
+  return {
+    user: { id: 'demo-sandbox-user', email: 'teste@meupontoweb.com' },
+    profile: {
+      name: 'Colaborador Visitante (Demo)',
+      email: 'teste@meupontoweb.com',
+      cpf: '000.000.000-00',
+      baseSalary: 2800.0,
+      monthlyHours: 220,
+      dailyHoursMinutes: 480, // 08:00
+      companyPaysOvertime: true,
+      overtimePercent: 50,
+      breakMode: 'AUTO',
+      autoBreakStart: '12:00',
+      autoBreakEnd: '13:00',
+      cltTolerance: true,
+    },
+    records: [
+      {
+        id: 'demo-1',
+        date: formatOffsetDate(3),
+        status: 'NORMAL',
+        ent1: '08:00',
+        sai1: '12:00',
+        ent2: '13:00',
+        sai2: '17:00',
+        overtimeAuthorized: false,
+        obs: 'Jornada regular (Demo)',
+      },
+      {
+        id: 'demo-2',
+        date: formatOffsetDate(2),
+        status: 'NORMAL',
+        ent1: '08:00',
+        sai1: '12:00',
+        ent2: '13:00',
+        sai2: '18:30',
+        overtimeAuthorized: true,
+        obs: 'Fechamento mensal (HE Autorizada)',
+      },
+      {
+        id: 'demo-3',
+        date: formatOffsetDate(1),
+        status: 'NORMAL',
+        ent1: '08:00',
+        sai1: '12:00',
+        ent2: '13:00',
+        sai2: '17:45',
+        overtimeAuthorized: false,
+        obs: 'Acúmulo para banco de horas',
+      },
+    ],
+  };
 };
 
 // --- LOGOTIPO OFICIAL MEU PONTO WEB ---
@@ -165,6 +211,32 @@ const getDefaultShiftForDate = (dateStr) => {
   return { ent: '13:00', sai: '17:00' };
 };
 
+// Sincronização automática: Carga Horária Mensal -> Jornada Diária Padrão
+const getDailyHoursFromMonthly = (monthlyHours) => {
+  const map = {
+    '220': '08:00',
+    '200': '08:00',
+    '180': '06:00',
+    '150': '06:00',
+    '120': '04:00',
+    '100': '04:00',
+  };
+  if (map[String(monthlyHours)]) return map[String(monthlyHours)];
+  const mins = Math.round((Number(monthlyHours) / 25) * 60);
+  return minutesToTime(mins);
+};
+
+// Sincronização automática: Jornada Diária Padrão -> Carga Horária Mensal
+const getMonthlyHoursFromDaily = (dailyTimeStr) => {
+  const map = {
+    '08:00': '220',
+    '07:20': '220',
+    '06:00': '150',
+    '04:00': '100',
+  };
+  return map[dailyTimeStr] || null;
+};
+
 // --- MOTOR DE CÁLCULO DE JORNADA ---
 const calculateRecordMetrics = (record, profile) => {
   const dailyTarget = Number(profile.dailyHoursMinutes) || 240;
@@ -248,6 +320,7 @@ const calculateRecordMetrics = (record, profile) => {
 // --- COMPONENTE PRINCIPAL ---
 export default function App() {
   const [session, setSession] = useState(null);
+  const [isDemoMode, setIsDemoMode] = useState(false);
   const [profile, setProfile] = useState(null);
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -275,7 +348,21 @@ export default function App() {
     setTimeout(() => setFeedbackMsg(null), 3500);
   };
 
-  // Carregar perfil e pontos do Supabase
+  // Inicia sessão temporária em memória (sem salvar no Supabase, zera ao sair)
+  const handleEnterDemoMode = () => {
+    const demo = createDemoState();
+    setIsDemoMode(true);
+    setSession({ user: demo.user });
+    setProfile(demo.profile);
+    setRecords(demo.records);
+    setFormEnt1('08:00');
+    setFormSai2('17:00');
+    setSelectedMonth(getCompetenceForDate(todayStr));
+    setActiveTab('dashboard');
+    showToast('Conta Teste ativada! Os dados desta sessão serão apagados ao sair.');
+  };
+
+  // Carregar perfil e pontos reais do Supabase
   const fetchUserData = async (user) => {
     try {
       const { data: contrato, error: errContrato } = await supabase
@@ -363,10 +450,12 @@ export default function App() {
         return;
       }
 
-      setSession(newSession);
       if (newSession?.user) {
+        setIsDemoMode(false);
+        setSession(newSession);
         fetchUserData(newSession.user);
       } else {
+        setSession(null);
         setProfile(null);
         setRecords([]);
         setLoading(false);
@@ -449,6 +538,34 @@ export default function App() {
 
     const hasBreak = Number(profile.dailyHoursMinutes) > 240;
     const isAuto = hasBreak && profile.breakMode === 'AUTO';
+
+    // Se estiver na Conta Teste, salva apenas na memória da sessão (apagado ao sair)
+    if (isDemoMode) {
+      const newRec = {
+        id: editingRecordId || `demo-${Date.now()}`,
+        date: formDate,
+        status: formStatus,
+        ent1: formStatus === 'NORMAL' ? formEnt1 : '',
+        sai1: formStatus === 'NORMAL' && hasBreak ? (isAuto ? profile.autoBreakStart : formSai1) : '',
+        ent2: formStatus === 'NORMAL' && hasBreak ? (isAuto ? profile.autoBreakEnd : formEnt2) : '',
+        sai2: formStatus === 'NORMAL' ? formSai2 : '',
+        overtimeAuthorized: formStatus === 'NORMAL' ? formOvertimeAuth : false,
+        obs: formObs,
+      };
+
+      setRecords((prev) => {
+        const filtered = prev.filter((r) => r.id !== editingRecordId && r.date !== formDate);
+        return [...filtered, newRec].sort((a, b) => a.date.localeCompare(b.date));
+      });
+
+      setSelectedMonth(getCompetenceForDate(formDate));
+      setEditingRecordId(null);
+      setFormObs('');
+      setFormOvertimeAuth(false);
+      showToast('Ponto simulado salvo (será apagado ao sair da Conta Teste).');
+      return;
+    }
+
     const payload = {
       user_id: session.user.id,
       data_registro: formDate,
@@ -494,6 +611,12 @@ export default function App() {
   };
 
   const handleDeleteRecord = async (id) => {
+    if (isDemoMode) {
+      setRecords((prev) => prev.filter((r) => r.id !== id));
+      showToast('Registro removido da sessão de teste.');
+      return;
+    }
+
     try {
       const { error } = await supabase
         .from('registros_ponto')
@@ -509,6 +632,15 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    if (isDemoMode) {
+      setIsDemoMode(false);
+      setSession(null);
+      setProfile(null);
+      setRecords([]);
+      setEditingRecordId(null);
+      setActiveTab('dashboard');
+      return;
+    }
     await supabase.auth.signOut();
   };
 
@@ -536,7 +668,6 @@ export default function App() {
     );
   }
 
-  // Tela de Redefinição de Senha
   if (isRecoveryMode) {
     return (
       <ResetPasswordScreen
@@ -552,10 +683,10 @@ export default function App() {
     );
   }
 
-  // Tela de Login / Cadastro / Conta Teste
   if (!session || !profile) {
     return (
       <AuthScreen
+        onEnterDemo={handleEnterDemoMode}
         onAuthSuccess={async (user, customMsg) => {
           setLoading(true);
           await fetchUserData(user);
@@ -577,6 +708,21 @@ export default function App() {
         >
           <CheckCircle2 className="w-4 h-4" />
           {feedbackMsg.msg}
+        </div>
+      )}
+
+      {/* BANNER AVISO DO MODO CONTA TESTE */}
+      {isDemoMode && (
+        <div className="bg-amber-500 text-slate-950 text-xs font-semibold px-4 py-2 text-center no-print flex flex-wrap items-center justify-center gap-2">
+          <span>
+            Modo <strong>Conta Teste</strong> ativo — os pontos lançados aqui são temporários e serão apagados assim que você sair.
+          </span>
+          <button
+            onClick={handleLogout}
+            className="underline font-bold hover:text-black cursor-pointer"
+          >
+            Sair e limpar agora
+          </button>
         </div>
       )}
 
@@ -1333,9 +1479,15 @@ export default function App() {
           <div className="max-w-3xl mx-auto space-y-6">
             <SettingsForm
               profile={profile}
-              isDemoAccount={session.user.email === DEMO_USER.email}
+              isDemoAccount={isDemoMode}
               onDeleteAccount={handleDeleteAccount}
               onSave={async (updated) => {
+                if (isDemoMode) {
+                  setProfile(updated);
+                  showToast('Regras atualizadas na sessão de teste (serão resetadas ao sair).');
+                  return;
+                }
+
                 try {
                   const { error } = await supabase
                     .from('perfis_contrato')
@@ -1459,7 +1611,7 @@ function ResetPasswordScreen({ onSuccess }) {
 }
 
 // --- TELA DE LOGIN (PADRÃO), CONTA TESTE E CADASTRO ---
-function AuthScreen({ onAuthSuccess }) {
+function AuthScreen({ onAuthSuccess, onEnterDemo }) {
   const [isRegister, setIsRegister] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [name, setName] = useState('');
@@ -1478,129 +1630,9 @@ function AuthScreen({ onAuthSuccess }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [demoLoading, setDemoLoading] = useState(false);
 
   const calculatedHourlyRate =
     baseSalary && monthlyHours ? Number(baseSalary) / Number(monthlyHours) : 0;
-
-  // Acesso em 1 clique na Conta Teste (cria e popula dados caso ainda não exista no Supabase)
-  const handleDemoLogin = async () => {
-    setErrorMsg('');
-    setSuccessMsg('');
-    setDemoLoading(true);
-
-    try {
-      let user = null;
-
-      // 1. Tenta autenticar na conta de teste existente
-      const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
-        email: DEMO_USER.email,
-        password: DEMO_USER.password,
-      });
-
-      if (!signInErr && signInData?.user) {
-        user = signInData.user;
-      } else {
-        // 2. Se ainda não existe no banco, cria automaticamente
-        const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-          email: DEMO_USER.email,
-          password: DEMO_USER.password,
-        });
-        if (signUpErr) throw signUpErr;
-        user = signUpData?.user;
-      }
-
-      if (!user) throw new Error('Não foi possível iniciar a sessão de demonstração.');
-
-      // 3. Garante que o perfil contratual de demonstração exista
-      const { data: existingProfile } = await supabase
-        .from('perfis_contrato')
-        .select('id')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (!existingProfile) {
-        await supabase.from('perfis_contrato').insert({
-          user_id: user.id,
-          nome_completo: DEMO_USER.name,
-          cpf: DEMO_USER.cpf,
-          salario_base: DEMO_USER.baseSalary,
-          carga_horaria_mensal: DEMO_USER.monthlyHours,
-          carga_horaria_diaria_minutos: DEMO_USER.dailyHoursMinutes,
-          tolerancia_clt_ativa: DEMO_USER.cltTolerance,
-          empresa_paga_hora_extra: DEMO_USER.companyPaysOvertime,
-          percentual_hora_extra: DEMO_USER.overtimePercent,
-          modo_intervalo: DEMO_USER.breakMode,
-          almoco_saida_padrao: DEMO_USER.autoBreakStart,
-          almoco_volta_padrao: DEMO_USER.autoBreakEnd,
-        });
-      }
-
-      // 4. Garante que existam pontos de exemplo no ciclo atual caso a tabela esteja vazia
-      const { data: existingRecords } = await supabase
-        .from('registros_ponto')
-        .select('id')
-        .eq('user_id', user.id)
-        .limit(1);
-
-      if (!existingRecords || existingRecords.length === 0) {
-        const now = new Date();
-        const formatOffsetDate = (daysAgo) => {
-          const d = new Date(now);
-          d.setDate(now.getDate() - daysAgo);
-          return d.toISOString().split('T')[0];
-        };
-
-        const sampleRecords = [
-          {
-            user_id: user.id,
-            data_registro: formatOffsetDate(3),
-            status_dia: 'NORMAL',
-            entrada_1: '08:00',
-            saida_1: '12:00',
-            entrada_2: '13:00',
-            saida_2: '17:00',
-            hora_extra_autorizada: false,
-            observacao: 'Jornada regular (Demo)',
-          },
-          {
-            user_id: user.id,
-            data_registro: formatOffsetDate(2),
-            status_dia: 'NORMAL',
-            entrada_1: '08:00',
-            saida_1: '12:00',
-            entrada_2: '13:00',
-            saida_2: '18:30',
-            hora_extra_autorizada: true,
-            observacao: 'Fechamento mensal (HE Autorizada)',
-          },
-          {
-            user_id: user.id,
-            data_registro: formatOffsetDate(1),
-            status_dia: 'NORMAL',
-            entrada_1: '08:00',
-            saida_1: '12:00',
-            entrada_2: '13:00',
-            saida_2: '17:45',
-            hora_extra_autorizada: false,
-            observacao: 'Acúmulo para banco de horas',
-          },
-        ];
-
-        await supabase
-          .from('registros_ponto')
-          .upsert(sampleRecords, { onConflict: 'user_id,data_registro' });
-      }
-
-      if (onAuthSuccess) {
-        await onAuthSuccess(user, 'Bem-vindo à Conta Teste de demonstração!');
-      }
-    } catch (err) {
-      setErrorMsg(err.message || 'Erro ao acessar a Conta Teste.');
-    } finally {
-      setDemoLoading(false);
-    }
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -1609,7 +1641,6 @@ function AuthScreen({ onAuthSuccess }) {
     setSubmitting(true);
 
     try {
-      // Fluxo de recuperação de senha
       if (isForgotPassword) {
         const { error } = await supabase.auth.resetPasswordForEmail(email, {
           redirectTo: window.location.origin,
@@ -1619,14 +1650,12 @@ function AuthScreen({ onAuthSuccess }) {
         return;
       }
 
-      // Fluxo de Login
       if (!isRegister) {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
         return;
       }
 
-      // Fluxo de Cadastro (Primeiro Acesso)
       const { data: authData, error: signUpError } = await supabase.auth.signUp({ email, password });
       if (signUpError) throw signUpError;
       if (!authData?.user) throw new Error('Não foi possível criar o usuário.');
@@ -1876,14 +1905,19 @@ function AuthScreen({ onAuthSuccess }) {
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Carga Horária Mensal</label>
                     <select
                       value={monthlyHours}
-                      onChange={(e) => setMonthlyHours(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setMonthlyHours(val);
+                        setDailyHours(getDailyHoursFromMonthly(val));
+                      }}
                       className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white focus:border-[#0F4C81] focus:outline-none"
                     >
-                      <option value="220">220 horas (Padrão 44h/sem)</option>
-                      <option value="200">200 horas (40h/sem)</option>
-                      <option value="180">180 horas (36h/sem)</option>
-                      <option value="150">150 horas (30h/sem)</option>
-                      <option value="100">100 horas (20h/sem - 4h/dia)</option>
+                      <option value="220">220 horas (CLT 44h/sem - 8h/dia)</option>
+                      <option value="200">200 horas (40h/sem - 8h/dia)</option>
+                      <option value="180">180 horas (36h/sem - 6h/dia)</option>
+                      <option value="150">150 horas (Estágio 30h/sem - 6h/dia)</option>
+                      <option value="120">120 horas (Estágio 20h/sem - 4h/dia)</option>
+                      <option value="100">100 horas (Estágio 20h/sem - 4h/dia)</option>
                     </select>
                   </div>
 
@@ -1892,7 +1926,12 @@ function AuthScreen({ onAuthSuccess }) {
                     <input
                       type="time"
                       value={dailyHours}
-                      onChange={(e) => setDailyHours(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDailyHours(val);
+                        const suggestedMonthly = getMonthlyHoursFromDaily(val);
+                        if (suggestedMonthly) setMonthlyHours(suggestedMonthly);
+                      }}
                       className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm font-mono focus:border-[#0F4C81] focus:outline-none"
                     />
                   </div>
@@ -1984,7 +2023,7 @@ function AuthScreen({ onAuthSuccess }) {
           <div className="space-y-3">
             <button
               type="submit"
-              disabled={submitting || demoLoading}
+              disabled={submitting}
               className="w-full bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-bold py-3 rounded-xl text-sm transition shadow-sm cursor-pointer disabled:opacity-60"
             >
               {submitting
@@ -1996,16 +2035,16 @@ function AuthScreen({ onAuthSuccess }) {
                 : 'Entrar'}
             </button>
 
-            {/* BOTÃO DE CONTA TESTE (ACESSO INSTANTÂNEO EM 1 CLIQUE) */}
+            {/* BOTÃO DE CONTA TESTE (SANDBOX EM MEMÓRIA - ZERA AO SAIR) */}
             {!isRegister && !isForgotPassword && (
               <button
                 type="button"
-                onClick={handleDemoLogin}
-                disabled={submitting || demoLoading}
+                onClick={onEnterDemo}
+                disabled={submitting}
                 className="w-full bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200 font-bold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 <PlayCircle className="w-4 h-4 text-emerald-600" />
-                {demoLoading ? 'Preparando Conta Teste...' : 'Conta Teste'}
+                Conta Teste
               </button>
             )}
           </div>
@@ -2113,10 +2152,14 @@ function SettingsForm({ profile, isDemoAccount, onSave, onDeleteAccount }) {
         <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
           <div>
             <h3 className="font-bold text-slate-800 text-base">Dados Contratuais & Regras de Cálculo</h3>
-            <p className="text-xs text-slate-500">Seus dados ficam protegidos por Row Level Security (RLS).</p>
+            <p className="text-xs text-slate-500">
+              {isDemoAccount
+                ? 'Alterações feitas aqui valem apenas durante esta sessão de demonstração.'
+                : 'Seus dados ficam protegidos por Row Level Security (RLS).'}
+            </p>
           </div>
           <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
-            <Lock className="w-3 h-3" /> Protegido
+            <Lock className="w-3 h-3" /> {isDemoAccount ? 'Modo Teste' : 'Protegido'}
           </span>
         </div>
 
@@ -2157,7 +2200,13 @@ function SettingsForm({ profile, isDemoAccount, onSave, onDeleteAccount }) {
             <input
               type="number"
               value={monthlyHours}
-              onChange={(e) => setMonthlyHours(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setMonthlyHours(val);
+                if (Number(val) > 0) {
+                  setDailyHours(getDailyHoursFromMonthly(val));
+                }
+              }}
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
@@ -2166,7 +2215,12 @@ function SettingsForm({ profile, isDemoAccount, onSave, onDeleteAccount }) {
             <input
               type="time"
               value={dailyHours}
-              onChange={(e) => setDailyHours(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDailyHours(val);
+                const suggestedMonthly = getMonthlyHoursFromDaily(val);
+                if (suggestedMonthly) setMonthlyHours(suggestedMonthly);
+              }}
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
             />
           </div>
