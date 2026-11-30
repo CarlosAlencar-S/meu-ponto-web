@@ -12,7 +12,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-// --- UTILITÁRIOS DE TEMPO E FORMATAÇÃO ---
+// --- UTILITÁRIOS DE TEMPO, COMPETÊNCIA (FECHAMENTO DIA 25) E FORMATAÇÃO ---
 const timeToMinutes = (timeStr) => {
   if (!timeStr) return null;
   const clean = String(timeStr).slice(0, 5);
@@ -62,6 +62,27 @@ const formatDateBR = (dateStr) => {
   const cleanDate = String(dateStr).slice(0, 10);
   const [y, m, d] = cleanDate.split('-');
   return `${d}/${m}/${y}`;
+};
+
+// Retorna a competência (YYYY-MM) de uma data considerando fechamento no dia 25
+// Ex: 2026-11-26 -> '2026-12' | 2026-11-25 -> '2026-11'
+const getCompetenceForDate = (dateStr) => {
+  if (!dateStr) return '';
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  if (d > 25) {
+    const nextMonthDate = new Date(y, m, 1); // m já é 1-based, então Date(y, m, 1) avança 1 mês
+    return `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  }
+  return `${y}-${String(m).padStart(2, '0')}`;
+};
+
+// Retorna o intervalo exato (26 do mês anterior até 25 do mês selecionado)
+const getPayrollPeriodRange = (competenceStr) => {
+  const [y, m] = competenceStr.split('-').map(Number);
+  const prevMonthDate = new Date(y, m - 2, 26); // m - 1 é o mês atual (0-based), m - 2 é o anterior
+  const startDate = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}-26`;
+  const endDate = `${y}-${String(m).padStart(2, '0')}-25`;
+  return { startDate, endDate };
 };
 
 // Sugestão automática de turno (Seg-Qui: 13:00-17:00 | Sex: 12:30-16:30)
@@ -163,13 +184,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [hideSalary, setHideSalary] = useState(false);
 
-  const [selectedMonth, setSelectedMonth] = useState(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  });
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  // Competência padrão já respeita o fechamento dia 25
+  const [selectedMonth, setSelectedMonth] = useState(() => getCompetenceForDate(todayStr));
 
   // Estado do formulário diário
-  const todayStr = new Date().toISOString().split('T')[0];
   const [formDate, setFormDate] = useState(todayStr);
   const [formStatus, setFormStatus] = useState('NORMAL');
   const [formEnt1, setFormEnt1] = useState(() => getDefaultShiftForDate(todayStr).ent);
@@ -280,12 +300,14 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Cálculos do mês selecionado
+  // Cálculos da competência (26 do mês anterior até 25 do mês selecionado)
   const monthSummary = useMemo(() => {
     if (!profile) return null;
 
+    const { startDate, endDate } = getPayrollPeriodRange(selectedMonth);
+
     const monthRecords = records
-      .filter((r) => r.date.startsWith(selectedMonth))
+      .filter((r) => r.date >= startDate && r.date <= endDate)
       .sort((a, b) => a.date.localeCompare(b.date));
 
     let totalWorked = 0;
@@ -320,6 +342,8 @@ export default function App() {
     const estimatedNetSalary = Math.max(0, profile.baseSalary + overtimeEarnings - absenceAndDelayDeductions);
 
     return {
+      startDate,
+      endDate,
       records: enrichedRecords,
       totalWorked, totalExpected, totalBalance,
       totalAuthorizedOvertime, totalBankPositive, totalNegative,
@@ -369,7 +393,8 @@ export default function App() {
       if (error) throw error;
 
       await fetchUserData(session.user);
-      setSelectedMonth(formDate.slice(0, 7));
+      // Seleciona automaticamente a competência correta da data lançada (fechamento dia 25)
+      setSelectedMonth(getCompetenceForDate(formDate));
       setEditingRecordId(null);
       setFormObs('');
       setFormOvertimeAuth(false);
@@ -567,24 +592,27 @@ export default function App() {
               </span>
               <span>•</span>
               <span>
-                Hora Extra:{' '}
-                <strong>
-                  {profile.companyPaysOvertime
-                    ? `Paga quando autorizada (+${profile.overtimePercent}%)`
-                    : 'Apenas Banco de Horas'}
-                </strong>
+                Fechamento: <strong>Todo dia 25</strong>
               </span>
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-semibold text-slate-500 uppercase">Competência:</label>
-            <input
-              type="month"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-700 bg-slate-50 focus:outline-none focus:border-[#0F4C81]"
-            />
+          <div className="flex flex-col sm:items-end gap-1">
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-semibold text-slate-500 uppercase">Competência:</label>
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-700 bg-slate-50 focus:outline-none focus:border-[#0F4C81]"
+              />
+            </div>
+            {monthSummary && (
+              <span className="text-[11px] text-slate-500 font-medium">
+                Período: <strong>{formatDateBR(monthSummary.startDate)}</strong> a{' '}
+                <strong>{formatDateBR(monthSummary.endDate)}</strong>
+              </span>
+            )}
           </div>
         </div>
 
@@ -624,7 +652,7 @@ export default function App() {
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    Saldo de Horas (Mês)
+                    Saldo de Horas (Período)
                   </span>
                   <div
                     className={`p-2 rounded-lg ${
@@ -648,7 +676,7 @@ export default function App() {
                 <div className="mt-2 text-xs text-slate-500 space-y-0.5">
                   <p>
                     {monthSummary.totalBalance >= 0
-                      ? 'Saldo positivo acumulado no período'
+                      ? 'Saldo positivo acumulado no ciclo'
                       : 'Horas negativas sujeitas a desconto'}
                   </p>
                   {monthSummary.totalBankPositive > 0 && (
@@ -952,10 +980,15 @@ export default function App() {
                 </form>
               </div>
 
-              {/* ÚLTIMOS LANÇAMENTOS */}
+              {/* ÚLTIMOS LANÇAMENTOS DO PERÍODO */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
                 <div className="bg-slate-50 px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                  <h3 className="font-bold text-slate-800 text-sm">Últimos Pontos do Mês</h3>
+                  <div>
+                    <h3 className="font-bold text-slate-800 text-sm">Pontos do Período</h3>
+                    <span className="text-[11px] text-slate-500">
+                      {formatDateBR(monthSummary.startDate)} até {formatDateBR(monthSummary.endDate)}
+                    </span>
+                  </div>
                   <button
                     onClick={() => setActiveTab('espelho')}
                     className="text-xs text-[#0F4C81] font-semibold hover:underline cursor-pointer"
@@ -968,7 +1001,7 @@ export default function App() {
                   {monthSummary.records.length === 0 ? (
                     <div className="text-center py-10 text-slate-400 text-sm">
                       <Calendar className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                      Nenhum registro lançado neste mês.
+                      Nenhum registro entre {formatDateBR(monthSummary.startDate)} e {formatDateBR(monthSummary.endDate)}.
                     </div>
                   ) : (
                     [...monthSummary.records].reverse().map((rec) => (
@@ -1055,12 +1088,13 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <Building2 className="w-5 h-5 text-[#0F4C81]" />
                   <h2 className="text-lg font-bold text-slate-900 uppercase tracking-tight">
-                    Espelho de Ponto Mensal
+                    Espelho de Ponto (Fechamento Dia 25)
                   </h2>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
                   Colaborador: <strong>{profile.name}</strong> • CPF: <strong>{maskCPF(profile.cpf)}</strong> •
-                  Competência: <strong>{selectedMonth}</strong>
+                  Competência: <strong>{selectedMonth}</strong> ({formatDateBR(monthSummary.startDate)} a{' '}
+                  {formatDateBR(monthSummary.endDate)})
                 </p>
               </div>
 
@@ -1093,7 +1127,8 @@ export default function App() {
                   {monthSummary.records.length === 0 ? (
                     <tr>
                       <td colSpan={hasBreak ? '10' : '8'} className="py-12 text-center text-slate-400">
-                        Nenhum registro encontrado para a competência {selectedMonth}.
+                        Nenhum registro encontrado no período de {formatDateBR(monthSummary.startDate)} a{' '}
+                        {formatDateBR(monthSummary.endDate)}.
                       </td>
                     </tr>
                   ) : (
@@ -1194,7 +1229,7 @@ export default function App() {
                   <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-800">
                     <tr>
                       <td colSpan={hasBreak ? '6' : '4'} className="py-3 px-4 text-right uppercase text-[11px] text-slate-600">
-                        Totais Consolidados do Período:
+                        Totais Consolidados ({formatDateBR(monthSummary.startDate)} a {formatDateBR(monthSummary.endDate)}):
                       </td>
                       <td className="py-3 px-3 text-center font-mono">
                         {minutesToTime(monthSummary.totalWorked)}h
