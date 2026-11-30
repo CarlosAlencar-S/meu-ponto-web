@@ -4,8 +4,25 @@ import {
   Clock, DollarSign, Calendar, FileText, Settings, Eye, EyeOff,
   CheckCircle2, XCircle, AlertCircle, Plus, Trash2, Edit3, Printer,
   ShieldCheck, Lock, User, Briefcase, LogOut, Check,
-  Building2, Coffee, BadgeCheck, KeyRound, AlertTriangle, Mail, ArrowLeft
+  Building2, Coffee, BadgeCheck, KeyRound, AlertTriangle, Mail, ArrowLeft, PlayCircle
 } from 'lucide-react';
+
+// --- CREDENCIAIS DA CONTA DE DEMONSTRAÇÃO (1 CLIQUE) ---
+const DEMO_USER = {
+  email: 'teste@meupontoweb.com',
+  password: 'Teste@2026Demo',
+  name: 'Colaborador Visitante (Demo)',
+  cpf: '000.000.000-00',
+  baseSalary: 2800.0,
+  monthlyHours: 220,
+  dailyHoursMinutes: 480, // 08:00
+  companyPaysOvertime: true,
+  overtimePercent: 50,
+  breakMode: 'AUTOMATICO',
+  autoBreakStart: '12:00:00',
+  autoBreakEnd: '13:00:00',
+  cltTolerance: true,
+};
 
 // --- LOGOTIPO OFICIAL MEU PONTO WEB ---
 function BrandLogo({ size = 'md' }) {
@@ -294,6 +311,9 @@ export default function App() {
         const shift = getDefaultShiftForDate(formDate);
         setFormEnt1(shift.ent);
         setFormSai2(shift.sai);
+      } else {
+        setFormEnt1('08:00');
+        setFormSai2('17:00');
       }
 
       const { data: pontos, error: errPontos } = await supabase
@@ -532,14 +552,14 @@ export default function App() {
     );
   }
 
-  // Tela de Login / Cadastro se não estiver autenticado
+  // Tela de Login / Cadastro / Conta Teste
   if (!session || !profile) {
     return (
       <AuthScreen
-        onAuthSuccess={async (user) => {
+        onAuthSuccess={async (user, customMsg) => {
           setLoading(true);
           await fetchUserData(user);
-          showToast('Cadastro realizado com sucesso!');
+          showToast(customMsg || 'Acesso realizado com sucesso!');
         }}
       />
     );
@@ -1313,6 +1333,7 @@ export default function App() {
           <div className="max-w-3xl mx-auto space-y-6">
             <SettingsForm
               profile={profile}
+              isDemoAccount={session.user.email === DEMO_USER.email}
               onDeleteAccount={handleDeleteAccount}
               onSave={async (updated) => {
                 try {
@@ -1437,7 +1458,7 @@ function ResetPasswordScreen({ onSuccess }) {
   );
 }
 
-// --- TELA DE LOGIN (PADRÃO) E CADASTRO ---
+// --- TELA DE LOGIN (PADRÃO), CONTA TESTE E CADASTRO ---
 function AuthScreen({ onAuthSuccess }) {
   const [isRegister, setIsRegister] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
@@ -1457,9 +1478,129 @@ function AuthScreen({ onAuthSuccess }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
 
   const calculatedHourlyRate =
     baseSalary && monthlyHours ? Number(baseSalary) / Number(monthlyHours) : 0;
+
+  // Acesso em 1 clique na Conta Teste (cria e popula dados caso ainda não exista no Supabase)
+  const handleDemoLogin = async () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    setDemoLoading(true);
+
+    try {
+      let user = null;
+
+      // 1. Tenta autenticar na conta de teste existente
+      const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+        email: DEMO_USER.email,
+        password: DEMO_USER.password,
+      });
+
+      if (!signInErr && signInData?.user) {
+        user = signInData.user;
+      } else {
+        // 2. Se ainda não existe no banco, cria automaticamente
+        const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+          email: DEMO_USER.email,
+          password: DEMO_USER.password,
+        });
+        if (signUpErr) throw signUpErr;
+        user = signUpData?.user;
+      }
+
+      if (!user) throw new Error('Não foi possível iniciar a sessão de demonstração.');
+
+      // 3. Garante que o perfil contratual de demonstração exista
+      const { data: existingProfile } = await supabase
+        .from('perfis_contrato')
+        .select('id')
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (!existingProfile) {
+        await supabase.from('perfis_contrato').insert({
+          user_id: user.id,
+          nome_completo: DEMO_USER.name,
+          cpf: DEMO_USER.cpf,
+          salario_base: DEMO_USER.baseSalary,
+          carga_horaria_mensal: DEMO_USER.monthlyHours,
+          carga_horaria_diaria_minutos: DEMO_USER.dailyHoursMinutes,
+          tolerancia_clt_ativa: DEMO_USER.cltTolerance,
+          empresa_paga_hora_extra: DEMO_USER.companyPaysOvertime,
+          percentual_hora_extra: DEMO_USER.overtimePercent,
+          modo_intervalo: DEMO_USER.breakMode,
+          almoco_saida_padrao: DEMO_USER.autoBreakStart,
+          almoco_volta_padrao: DEMO_USER.autoBreakEnd,
+        });
+      }
+
+      // 4. Garante que existam pontos de exemplo no ciclo atual caso a tabela esteja vazia
+      const { data: existingRecords } = await supabase
+        .from('registros_ponto')
+        .select('id')
+        .eq('user_id', user.id)
+        .limit(1);
+
+      if (!existingRecords || existingRecords.length === 0) {
+        const now = new Date();
+        const formatOffsetDate = (daysAgo) => {
+          const d = new Date(now);
+          d.setDate(now.getDate() - daysAgo);
+          return d.toISOString().split('T')[0];
+        };
+
+        const sampleRecords = [
+          {
+            user_id: user.id,
+            data_registro: formatOffsetDate(3),
+            status_dia: 'NORMAL',
+            entrada_1: '08:00',
+            saida_1: '12:00',
+            entrada_2: '13:00',
+            saida_2: '17:00',
+            hora_extra_autorizada: false,
+            observacao: 'Jornada regular (Demo)',
+          },
+          {
+            user_id: user.id,
+            data_registro: formatOffsetDate(2),
+            status_dia: 'NORMAL',
+            entrada_1: '08:00',
+            saida_1: '12:00',
+            entrada_2: '13:00',
+            saida_2: '18:30',
+            hora_extra_autorizada: true,
+            observacao: 'Fechamento mensal (HE Autorizada)',
+          },
+          {
+            user_id: user.id,
+            data_registro: formatOffsetDate(1),
+            status_dia: 'NORMAL',
+            entrada_1: '08:00',
+            saida_1: '12:00',
+            entrada_2: '13:00',
+            saida_2: '17:45',
+            hora_extra_autorizada: false,
+            observacao: 'Acúmulo para banco de horas',
+          },
+        ];
+
+        await supabase
+          .from('registros_ponto')
+          .upsert(sampleRecords, { onConflict: 'user_id,data_registro' });
+      }
+
+      if (onAuthSuccess) {
+        await onAuthSuccess(user, 'Bem-vindo à Conta Teste de demonstração!');
+      }
+    } catch (err) {
+      setErrorMsg(err.message || 'Erro ao acessar a Conta Teste.');
+    } finally {
+      setDemoLoading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -1509,7 +1650,7 @@ function AuthScreen({ onAuthSuccess }) {
       if (profileError) throw profileError;
 
       if (onAuthSuccess) {
-        await onAuthSuccess(authData.user);
+        await onAuthSuccess(authData.user, 'Cadastro realizado com sucesso!');
       }
     } catch (err) {
       setErrorMsg(err.message || 'Erro na autenticação');
@@ -1840,19 +1981,34 @@ function AuthScreen({ onAuthSuccess }) {
             </>
           )}
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-bold py-3 rounded-xl text-sm transition shadow-sm cursor-pointer disabled:opacity-60"
-          >
-            {submitting
-              ? 'Processando...'
-              : isForgotPassword
-              ? 'Enviar Link de Recuperação'
-              : isRegister
-              ? 'Salvar e Acessar Painel'
-              : 'Entrar'}
-          </button>
+          <div className="space-y-3">
+            <button
+              type="submit"
+              disabled={submitting || demoLoading}
+              className="w-full bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-bold py-3 rounded-xl text-sm transition shadow-sm cursor-pointer disabled:opacity-60"
+            >
+              {submitting
+                ? 'Processando...'
+                : isForgotPassword
+                ? 'Enviar Link de Recuperação'
+                : isRegister
+                ? 'Salvar e Acessar Painel'
+                : 'Entrar'}
+            </button>
+
+            {/* BOTÃO DE CONTA TESTE (ACESSO INSTANTÂNEO EM 1 CLIQUE) */}
+            {!isRegister && !isForgotPassword && (
+              <button
+                type="button"
+                onClick={handleDemoLogin}
+                disabled={submitting || demoLoading}
+                className="w-full bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200 font-bold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                <PlayCircle className="w-4 h-4 text-emerald-600" />
+                {demoLoading ? 'Preparando Conta Teste...' : 'Conta Teste'}
+              </button>
+            )}
+          </div>
 
           {/* RODAPÉ COMPACTO PARA ALTERNAR ENTRE LOGIN E CADASTRO */}
           <div className="pt-3 border-t border-slate-100 text-center">
@@ -1908,7 +2064,7 @@ function AuthScreen({ onAuthSuccess }) {
 }
 
 // --- FORMULÁRIO DE CONFIGURAÇÕES & EXCLUSÃO DE CONTA ---
-function SettingsForm({ profile, onSave, onDeleteAccount }) {
+function SettingsForm({ profile, isDemoAccount, onSave, onDeleteAccount }) {
   const [name, setName] = useState(profile.name);
   const [cpf, setCpf] = useState(profile.cpf);
   const [baseSalary, setBaseSalary] = useState(String(profile.baseSalary));
@@ -2118,66 +2274,68 @@ function SettingsForm({ profile, onSave, onDeleteAccount }) {
       </form>
 
       {/* ZONA DE PERIGO: EXCLUSÃO DEFINITIVA DA CONTA E DOS PONTOS */}
-      <div className="bg-white rounded-xl border border-red-200 shadow-xs p-6 space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="p-2 bg-red-50 text-red-600 rounded-lg shrink-0">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="font-bold text-red-700 text-base">Excluir Conta e Apagar Todos os Registros</h3>
-            <p className="text-xs text-slate-600 mt-1">
-              Ao excluir sua conta, todos os seus pontos registrados, histórico de horas e dados contratuais serão
-              removidos permanentemente do banco de dados. Esta ação não pode ser desfeita.
-            </p>
-          </div>
-        </div>
-
-        {!showDeleteConfirm ? (
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setShowDeleteConfirm(true)}
-              className="border border-red-300 text-red-600 hover:bg-red-50 font-semibold px-4 py-2 rounded-lg text-xs transition cursor-pointer"
-            >
-              Excluir Minha Conta
-            </button>
-          </div>
-        ) : (
-          <div className="p-4 rounded-xl bg-red-50/70 border border-red-200 space-y-3">
-            <p className="text-xs font-semibold text-red-800">
-              Para confirmar a exclusão definitiva da sua conta e de todos os pontos registrados, digite{' '}
-              <span className="font-mono bg-red-100 px-1.5 py-0.5 rounded">EXCLUIR</span> abaixo:
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <input
-                type="text"
-                value={deleteText}
-                onChange={(e) => setDeleteText(e.target.value)}
-                placeholder="Digite EXCLUIR"
-                className="flex-1 border border-red-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-red-600"
-              />
-              <button
-                type="button"
-                disabled={deleteText.trim().toUpperCase() !== 'EXCLUIR' || deleting}
-                onClick={handleConfirmDelete}
-                className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold px-4 py-2 rounded-lg text-xs transition cursor-pointer"
-              >
-                {deleting ? 'Excluindo tudo...' : 'Confirmar Exclusão Permanente'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDeleteConfirm(false);
-                  setDeleteText('');
-                }}
-                className="border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 font-semibold px-3 py-2 rounded-lg text-xs cursor-pointer"
-              >
-                Cancelar
-              </button>
+      {!isDemoAccount && (
+        <div className="bg-white rounded-xl border border-red-200 shadow-xs p-6 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2 bg-red-50 text-red-600 rounded-lg shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-red-700 text-base">Excluir Conta e Apagar Todos os Registros</h3>
+              <p className="text-xs text-slate-600 mt-1">
+                Ao excluir sua conta, todos os seus pontos registrados, histórico de horas e dados contratuais serão
+                removidos permanentemente do banco de dados. Esta ação não pode ser desfeita.
+              </p>
             </div>
           </div>
-        )}
-      </div>
+
+          {!showDeleteConfirm ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(true)}
+                className="border border-red-300 text-red-600 hover:bg-red-50 font-semibold px-4 py-2 rounded-lg text-xs transition cursor-pointer"
+              >
+                Excluir Minha Conta
+              </button>
+            </div>
+          ) : (
+            <div className="p-4 rounded-xl bg-red-50/70 border border-red-200 space-y-3">
+              <p className="text-xs font-semibold text-red-800">
+                Para confirmar a exclusão definitiva da sua conta e de todos os pontos registrados, digite{' '}
+                <span className="font-mono bg-red-100 px-1.5 py-0.5 rounded">EXCLUIR</span> abaixo:
+              </p>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <input
+                  type="text"
+                  value={deleteText}
+                  onChange={(e) => setDeleteText(e.target.value)}
+                  placeholder="Digite EXCLUIR"
+                  className="flex-1 border border-red-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-red-600"
+                />
+                <button
+                  type="button"
+                  disabled={deleteText.trim().toUpperCase() !== 'EXCLUIR' || deleting}
+                  onClick={handleConfirmDelete}
+                  className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold px-4 py-2 rounded-lg text-xs transition cursor-pointer"
+                >
+                  {deleting ? 'Excluindo tudo...' : 'Confirmar Exclusão Permanente'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDeleteConfirm(false);
+                    setDeleteText('');
+                  }}
+                  className="border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 font-semibold px-3 py-2 rounded-lg text-xs cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
