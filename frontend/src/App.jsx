@@ -4,7 +4,7 @@ import {
   Clock, DollarSign, Calendar, FileText, Settings, Eye, EyeOff,
   CheckCircle2, XCircle, AlertCircle, Plus, Trash2, Edit3, Printer,
   ShieldCheck, Lock, User, Briefcase, LogOut, Check,
-  Building2, Coffee, BadgeCheck
+  Building2, Coffee, BadgeCheck, KeyRound, AlertTriangle, Mail
 } from 'lucide-react';
 
 // --- CONEXÃO COM SUPABASE ---
@@ -159,6 +159,7 @@ export default function App() {
   const [profile, setProfile] = useState(null);
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [hideSalary, setHideSalary] = useState(false);
 
@@ -257,7 +258,14 @@ export default function App() {
       }
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+        setSession(newSession);
+        setLoading(false);
+        return;
+      }
+
       setSession(newSession);
       if (newSession?.user) {
         setLoading(true);
@@ -404,11 +412,43 @@ export default function App() {
     await supabase.auth.signOut();
   };
 
+  const handleDeleteAccount = async () => {
+    try {
+      const { error } = await supabase.rpc('excluir_minha_conta');
+      if (error) throw error;
+
+      await supabase.auth.signOut();
+      setSession(null);
+      setProfile(null);
+      setRecords([]);
+      setActiveTab('dashboard');
+    } catch (err) {
+      console.error(err);
+      showToast('Erro ao excluir conta. Verifique se a função RPC foi criada no Supabase.', 'error');
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center text-[#0F4C81] font-semibold">
         Conectando ao Supabase...
       </div>
+    );
+  }
+
+  // Tela de Redefinição de Senha (quando usuário clica no link enviado por e-mail)
+  if (isRecoveryMode) {
+    return (
+      <ResetPasswordScreen
+        onSuccess={() => {
+          setIsRecoveryMode(false);
+          if (session?.user) {
+            setLoading(true);
+            fetchUserData(session.user);
+          }
+          showToast('Senha atualizada com sucesso!');
+        }}
+      />
     );
   }
 
@@ -1182,9 +1222,10 @@ export default function App() {
 
         {/* ABA 3: CONFIGURAÇÕES & CONTRATO */}
         {activeTab === 'config' && (
-          <div className="max-w-3xl mx-auto">
+          <div className="max-w-3xl mx-auto space-y-6">
             <SettingsForm
               profile={profile}
+              onDeleteAccount={handleDeleteAccount}
               onSave={async (updated) => {
                 try {
                   const { error } = await supabase
@@ -1219,9 +1260,99 @@ export default function App() {
   );
 }
 
+// --- TELA DE REDEFINIÇÃO DE SENHA (APÓS CLICAR NO LINK DO E-MAIL) ---
+function ResetPasswordScreen({ onSuccess }) {
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const handleUpdatePassword = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    if (newPassword.length < 6) {
+      setErrorMsg('A nova senha deve ter no mínimo 6 dígitos.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg('As senhas digitadas não coincidem.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      onSuccess();
+    } catch (err) {
+      setErrorMsg(err.message || 'Erro ao redefinir senha.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F4F6F9] flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-md w-full mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="bg-[#0F4C81] px-6 py-5 text-white">
+          <div className="flex items-center gap-2.5">
+            <KeyRound className="w-5 h-5" />
+            <h1 className="text-lg font-bold">Criar Nova Senha</h1>
+          </div>
+          <p className="text-blue-100 text-xs mt-1">
+            Digite abaixo a nova senha de acesso ao Meu Ponto Web.
+          </p>
+        </div>
+
+        <form onSubmit={handleUpdatePassword} className="p-6 space-y-4">
+          {errorMsg && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+              {errorMsg}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Nova Senha (mín. 6 dígitos) *</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Confirmar Nova Senha *</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-bold py-2.5 rounded-xl text-sm transition cursor-pointer disabled:opacity-60"
+          >
+            {saving ? 'Salvando nova senha...' : 'Salvar Nova Senha'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 // --- TELA DE LOGIN / CADASTRO DIRETO NO SUPABASE ---
 function AuthScreen() {
   const [isRegister, setIsRegister] = useState(true);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1236,6 +1367,7 @@ function AuthScreen() {
   const [autoBreakEnd, setAutoBreakEnd] = useState('13:00');
   const [cltTolerance, setCltTolerance] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const calculatedHourlyRate =
@@ -1244,15 +1376,28 @@ function AuthScreen() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    setSuccessMsg('');
     setSubmitting(true);
 
     try {
+      // Fluxo de recuperação de senha
+      if (isForgotPassword) {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: window.location.origin,
+        });
+        if (error) throw error;
+        setSuccessMsg('Link de recuperação enviado! Verifique sua caixa de entrada (e o spam) para redefinir sua senha.');
+        return;
+      }
+
+      // Fluxo de Login
       if (!isRegister) {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
         return;
       }
 
+      // Fluxo de Cadastro
       const { data: authData, error: signUpError } = await supabase.auth.signUp({ email, password });
       if (signUpError) throw signUpError;
       if (!authData?.user) throw new Error('Não foi possível criar o usuário.');
@@ -1301,7 +1446,9 @@ function AuthScreen() {
             type="button"
             onClick={() => {
               setIsRegister(true);
+              setIsForgotPassword(false);
               setErrorMsg('');
+              setSuccessMsg('');
             }}
             className={`flex-1 py-3 text-sm font-bold border-b-2 transition cursor-pointer ${
               isRegister ? 'border-[#0F4C81] text-[#0F4C81] bg-white' : 'border-transparent text-slate-500'
@@ -1313,7 +1460,9 @@ function AuthScreen() {
             type="button"
             onClick={() => {
               setIsRegister(false);
+              setIsForgotPassword(false);
               setErrorMsg('');
+              setSuccessMsg('');
             }}
             className={`flex-1 py-3 text-sm font-bold border-b-2 transition cursor-pointer ${
               !isRegister ? 'border-[#0F4C81] text-[#0F4C81] bg-white' : 'border-transparent text-slate-500'
@@ -1330,29 +1479,81 @@ function AuthScreen() {
             </div>
           )}
 
-          {!isRegister ? (
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">E-mail cadastrado *</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Senha *</label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
-                />
-              </div>
+          {successMsg && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2">
+              <Mail className="w-4 h-4 shrink-0" />
+              <span>{successMsg}</span>
             </div>
+          )}
+
+          {!isRegister ? (
+            isForgotPassword ? (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-100 text-xs text-slate-700">
+                  Informe o e-mail cadastrado na sua conta. Enviaremos um link para você criar uma nova senha.
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">E-mail cadastrado *</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="seuemail@exemplo.com"
+                    className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsForgotPassword(false);
+                      setErrorMsg('');
+                      setSuccessMsg('');
+                    }}
+                    className="text-xs text-[#0F4C81] hover:underline font-semibold cursor-pointer"
+                  >
+                    ← Voltar para o login
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">E-mail cadastrado *</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-600">Senha *</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsForgotPassword(true);
+                        setErrorMsg('');
+                        setSuccessMsg('');
+                      }}
+                      className="text-xs text-[#0F4C81] hover:underline font-semibold cursor-pointer"
+                    >
+                      Esqueci minha senha
+                    </button>
+                  </div>
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )
           ) : (
             <>
               <div>
@@ -1591,7 +1792,13 @@ function AuthScreen() {
             disabled={submitting}
             className="w-full bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-bold py-3 rounded-xl text-sm transition shadow-sm cursor-pointer disabled:opacity-60"
           >
-            {submitting ? 'Salvando...' : isRegister ? 'Salvar' : 'Entrar'}
+            {submitting
+              ? 'Processando...'
+              : isForgotPassword
+              ? 'Enviar Link de Recuperação'
+              : isRegister
+              ? 'Salvar'
+              : 'Entrar'}
           </button>
         </form>
       </div>
@@ -1599,8 +1806,8 @@ function AuthScreen() {
   );
 }
 
-// --- FORMULÁRIO DE CONFIGURAÇÕES ---
-function SettingsForm({ profile, onSave }) {
+// --- FORMULÁRIO DE CONFIGURAÇÕES & EXCLUSÃO DE CONTA ---
+function SettingsForm({ profile, onSave, onDeleteAccount }) {
   const [name, setName] = useState(profile.name);
   const [cpf, setCpf] = useState(profile.cpf);
   const [baseSalary, setBaseSalary] = useState(String(profile.baseSalary));
@@ -1612,6 +1819,11 @@ function SettingsForm({ profile, onSave }) {
   const [autoBreakStart, setAutoBreakStart] = useState(profile.autoBreakStart || '12:00');
   const [autoBreakEnd, setAutoBreakEnd] = useState(profile.autoBreakEnd || '13:00');
   const [cltTolerance, setCltTolerance] = useState(profile.cltTolerance);
+
+  // Estados de confirmação de exclusão da conta
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteText, setDeleteText] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   const handleSave = (e) => {
     e.preventDefault();
@@ -1632,169 +1844,240 @@ function SettingsForm({ profile, onSave }) {
     });
   };
 
+  const handleConfirmDelete = async () => {
+    if (deleteText.trim().toUpperCase() !== 'EXCLUIR') return;
+    setDeleting(true);
+    await onDeleteAccount();
+    setDeleting(false);
+  };
+
   return (
-    <form onSubmit={handleSave} className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 space-y-5">
-      <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
-        <div>
-          <h3 className="font-bold text-slate-800 text-base">Dados Contratuais & Regras de Cálculo</h3>
-          <p className="text-xs text-slate-500">Seus dados ficam protegidos por Row Level Security (RLS).</p>
-        </div>
-        <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
-          <Lock className="w-3 h-3" /> Protegido
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Nome Completo</label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">CPF</label>
-          <input
-            type="text"
-            value={cpf}
-            onChange={(e) => setCpf(formatCPF(e.target.value))}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Salário Base (R$)</label>
-          <input
-            type="number"
-            step="0.01"
-            value={baseSalary}
-            onChange={(e) => setBaseSalary(e.target.value)}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Carga Mensal (h)</label>
-          <input
-            type="number"
-            value={monthlyHours}
-            onChange={(e) => setMonthlyHours(e.target.value)}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Jornada Diária</label>
-          <input
-            type="time"
-            value={dailyHours}
-            onChange={(e) => setDailyHours(e.target.value)}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
-          />
-        </div>
-      </div>
-
-      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-        <label className="flex items-center justify-between cursor-pointer">
+    <div className="space-y-6">
+      <form onSubmit={handleSave} className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 space-y-5">
+        <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
           <div>
-            <span className="text-xs font-bold text-slate-800 block">
-              A empresa paga Hora Extra em dinheiro?
-            </span>
-            <span className="text-[11px] text-slate-500">
-              Define se horas extras autorizadas entram na previsão salarial
-            </span>
+            <h3 className="font-bold text-slate-800 text-base">Dados Contratuais & Regras de Cálculo</h3>
+            <p className="text-xs text-slate-500">Seus dados ficam protegidos por Row Level Security (RLS).</p>
           </div>
-          <input
-            type="checkbox"
-            checked={companyPaysOvertime}
-            onChange={(e) => setCompanyPaysOvertime(e.target.checked)}
-            className="w-4 h-4 accent-[#0F4C81]"
-          />
-        </label>
+          <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
+            <Lock className="w-3 h-3" /> Protegido
+          </span>
+        </div>
 
-        {companyPaysOvertime && (
-          <div className="sm:w-1/3 pt-1">
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Adicional HE (%)</label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Nome Completo</label>
             <input
-              type="number"
-              value={overtimePercent}
-              onChange={(e) => setOvertimePercent(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
-        )}
-      </div>
-
-      {dailyHours !== '04:00' && (
-        <div className="space-y-3">
-          <label className="block text-xs font-semibold text-slate-600">Regra de Intervalo / Almoço</label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setBreakMode('MANUAL')}
-              className={`p-3 rounded-lg border text-left text-xs cursor-pointer ${
-                breakMode === 'MANUAL' ? 'border-[#0F4C81] bg-blue-50 font-semibold' : 'border-slate-200'
-              }`}
-            >
-              4 Batidas Manuais (Digita Saída e Volta do Almoço)
-            </button>
-            <button
-              type="button"
-              onClick={() => setBreakMode('AUTO')}
-              className={`p-3 rounded-lg border text-left text-xs cursor-pointer ${
-                breakMode === 'AUTO' ? 'border-[#0F4C81] bg-blue-50 font-semibold' : 'border-slate-200'
-              }`}
-            >
-              Intervalo / Almoço Automático (Pré-assinalado)
-            </button>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">CPF</label>
+            <input
+              type="text"
+              value={cpf}
+              onChange={(e) => setCpf(formatCPF(e.target.value))}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
+            />
           </div>
+        </div>
 
-          {breakMode === 'AUTO' && (
-            <div className="grid grid-cols-2 gap-4 p-3.5 rounded-lg bg-blue-50/50 border border-blue-200">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Saída Almoço Padrão</label>
-                <input
-                  type="time"
-                  required
-                  value={autoBreakStart}
-                  onChange={(e) => setAutoBreakStart(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Volta Almoço Padrão</label>
-                <input
-                  type="time"
-                  required
-                  value={autoBreakEnd}
-                  onChange={(e) => setAutoBreakEnd(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white"
-                />
-              </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Salário Base (R$)</label>
+            <input
+              type="number"
+              step="0.01"
+              value={baseSalary}
+              onChange={(e) => setBaseSalary(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Carga Mensal (h)</label>
+            <input
+              type="number"
+              value={monthlyHours}
+              onChange={(e) => setMonthlyHours(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Jornada Diária</label>
+            <input
+              type="time"
+              value={dailyHours}
+              onChange={(e) => setDailyHours(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
+            />
+          </div>
+        </div>
+
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <label className="flex items-center justify-between cursor-pointer">
+            <div>
+              <span className="text-xs font-bold text-slate-800 block">
+                A empresa paga Hora Extra em dinheiro?
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Define se horas extras autorizadas entram na previsão salarial
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={companyPaysOvertime}
+              onChange={(e) => setCompanyPaysOvertime(e.target.checked)}
+              className="w-4 h-4 accent-[#0F4C81]"
+            />
+          </label>
+
+          {companyPaysOvertime && (
+            <div className="sm:w-1/3 pt-1">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Adicional HE (%)</label>
+              <input
+                type="number"
+                value={overtimePercent}
+                onChange={(e) => setOvertimePercent(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+              />
             </div>
           )}
         </div>
-      )}
 
-      <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-        <input
-          type="checkbox"
-          checked={cltTolerance}
-          onChange={(e) => setCltTolerance(e.target.checked)}
-        />
-        Aplicar tolerância CLT de 10 minutos diários
-      </label>
+        {dailyHours !== '04:00' && (
+          <div className="space-y-3">
+            <label className="block text-xs font-semibold text-slate-600">Regra de Intervalo / Almoço</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setBreakMode('MANUAL')}
+                className={`p-3 rounded-lg border text-left text-xs cursor-pointer ${
+                  breakMode === 'MANUAL' ? 'border-[#0F4C81] bg-blue-50 font-semibold' : 'border-slate-200'
+                }`}
+              >
+                4 Batidas Manuais (Digita Saída e Volta do Almoço)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBreakMode('AUTO')}
+                className={`p-3 rounded-lg border text-left text-xs cursor-pointer ${
+                  breakMode === 'AUTO' ? 'border-[#0F4C81] bg-blue-50 font-semibold' : 'border-slate-200'
+                }`}
+              >
+                Intervalo / Almoço Automático (Pré-assinalado)
+              </button>
+            </div>
 
-      <div className="flex justify-end">
-        <button
-          type="submit"
-          className="bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-semibold px-5 py-2.5 rounded-lg text-sm cursor-pointer"
-        >
-          Salvar
-        </button>
+            {breakMode === 'AUTO' && (
+              <div className="grid grid-cols-2 gap-4 p-3.5 rounded-lg bg-blue-50/50 border border-blue-200">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Saída Almoço Padrão</label>
+                  <input
+                    type="time"
+                    required
+                    value={autoBreakStart}
+                    onChange={(e) => setAutoBreakStart(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Volta Almoço Padrão</label>
+                  <input
+                    type="time"
+                    required
+                    value={autoBreakEnd}
+                    onChange={(e) => setAutoBreakEnd(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cltTolerance}
+            onChange={(e) => setCltTolerance(e.target.checked)}
+          />
+          Aplicar tolerância CLT de 10 minutos diários
+        </label>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            className="bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-semibold px-5 py-2.5 rounded-lg text-sm cursor-pointer"
+          >
+            Salvar
+          </button>
+        </div>
+      </form>
+
+      {/* ZONA DE PERIGO: EXCLUSÃO DEFINITIVA DA CONTA E DOS PONTOS */}
+      <div className="bg-white rounded-xl border border-red-200 shadow-xs p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2 bg-red-50 text-red-600 rounded-lg shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="font-bold text-red-700 text-base">Excluir Conta e Apagar Todos os Registros</h3>
+            <p className="text-xs text-slate-600 mt-1">
+              Ao excluir sua conta, todos os seus pontos registrados, histórico de horas e dados contratuais serão
+              removidos permanentemente do banco de dados. Esta ação não pode ser desfeita.
+            </p>
+          </div>
+        </div>
+
+        {!showDeleteConfirm ? (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setShowDeleteConfirm(true)}
+              className="border border-red-300 text-red-600 hover:bg-red-50 font-semibold px-4 py-2 rounded-lg text-xs transition cursor-pointer"
+            >
+              Excluir Minha Conta
+            </button>
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-red-50/70 border border-red-200 space-y-3">
+            <p className="text-xs font-semibold text-red-800">
+              Para confirmar a exclusão definitiva da sua conta e de todos os pontos registrados, digite{' '}
+              <span className="font-mono bg-red-100 px-1.5 py-0.5 rounded">EXCLUIR</span> abaixo:
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="text"
+                value={deleteText}
+                onChange={(e) => setDeleteText(e.target.value)}
+                placeholder="Digite EXCLUIR"
+                className="flex-1 border border-red-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-red-600"
+              />
+              <button
+                type="button"
+                disabled={deleteText.trim().toUpperCase() !== 'EXCLUIR' || deleting}
+                onClick={handleConfirmDelete}
+                className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold px-4 py-2 rounded-lg text-xs transition cursor-pointer"
+              >
+                {deleting ? 'Excluindo tudo...' : 'Confirmar Exclusão Permanente'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeleteConfirm(false);
+                  setDeleteText('');
+                }}
+                className="border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 font-semibold px-3 py-2 rounded-lg text-xs cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
       </div>
-    </form>
+    </div>
   );
 }
