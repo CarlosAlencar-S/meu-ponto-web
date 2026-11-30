@@ -4,7 +4,7 @@ import {
   Clock, DollarSign, Calendar, FileText, Settings, Eye, EyeOff,
   CheckCircle2, XCircle, AlertCircle, Plus, Trash2, Edit3, Printer,
   ShieldCheck, Lock, User, Briefcase, LogOut, Check,
-  Building2, Coffee, BadgeCheck, KeyRound, AlertTriangle, Mail
+  Building2, Coffee, BadgeCheck, KeyRound, AlertTriangle, Mail, ArrowLeft
 } from 'lucide-react';
 
 // --- CONEXÃO COM SUPABASE ---
@@ -64,22 +64,21 @@ const formatDateBR = (dateStr) => {
   return `${d}/${m}/${y}`;
 };
 
-// Retorna a competência (YYYY-MM) de uma data considerando fechamento no dia 25
-// Ex: 2026-11-26 -> '2026-12' | 2026-11-25 -> '2026-11'
+// Competência considerando fechamento no dia 25
 const getCompetenceForDate = (dateStr) => {
   if (!dateStr) return '';
   const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
   if (d > 25) {
-    const nextMonthDate = new Date(y, m, 1); // m já é 1-based, então Date(y, m, 1) avança 1 mês
+    const nextMonthDate = new Date(y, m, 1);
     return `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}`;
   }
   return `${y}-${String(m).padStart(2, '0')}`;
 };
 
-// Retorna o intervalo exato (26 do mês anterior até 25 do mês selecionado)
+// Intervalo exato (26 do mês anterior até 25 do mês selecionado)
 const getPayrollPeriodRange = (competenceStr) => {
   const [y, m] = competenceStr.split('-').map(Number);
-  const prevMonthDate = new Date(y, m - 2, 26); // m - 1 é o mês atual (0-based), m - 2 é o anterior
+  const prevMonthDate = new Date(y, m - 2, 26);
   const startDate = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}-26`;
   const endDate = `${y}-${String(m).padStart(2, '0')}-25`;
   return { startDate, endDate };
@@ -89,7 +88,7 @@ const getPayrollPeriodRange = (competenceStr) => {
 const getDefaultShiftForDate = (dateStr) => {
   if (!dateStr) return { ent: '13:00', sai: '17:00' };
   const [y, m, d] = dateStr.split('-').map(Number);
-  const dayOfWeek = new Date(y, m - 1, d).getDay(); // 5 = Sexta-feira
+  const dayOfWeek = new Date(y, m - 1, d).getDay();
   if (dayOfWeek === 5) return { ent: '12:30', sai: '16:30' };
   return { ent: '13:00', sai: '17:00' };
 };
@@ -185,8 +184,6 @@ export default function App() {
   const [hideSalary, setHideSalary] = useState(false);
 
   const todayStr = new Date().toISOString().split('T')[0];
-
-  // Competência padrão já respeita o fechamento dia 25
   const [selectedMonth, setSelectedMonth] = useState(() => getCompetenceForDate(todayStr));
 
   // Estado do formulário diário
@@ -213,9 +210,15 @@ export default function App() {
         .from('perfis_contrato')
         .select('*')
         .eq('user_id', user.id)
-        .single();
+        .maybeSingle();
 
       if (errContrato) throw errContrato;
+
+      // Se o perfil ainda não foi inserido (ex: durante o milissegundo do signUp), aguarda o callback direto
+      if (!contrato) {
+        setLoading(false);
+        return;
+      }
 
       const dailyMins = Number(contrato.carga_horaria_diaria_minutos);
       setProfile({
@@ -288,7 +291,6 @@ export default function App() {
 
       setSession(newSession);
       if (newSession?.user) {
-        setLoading(true);
         fetchUserData(newSession.user);
       } else {
         setProfile(null);
@@ -393,7 +395,6 @@ export default function App() {
       if (error) throw error;
 
       await fetchUserData(session.user);
-      // Seleciona automaticamente a competência correta da data lançada (fechamento dia 25)
       setSelectedMonth(getCompetenceForDate(formDate));
       setEditingRecordId(null);
       setFormObs('');
@@ -461,7 +462,7 @@ export default function App() {
     );
   }
 
-  // Tela de Redefinição de Senha (quando usuário clica no link enviado por e-mail)
+  // Tela de Redefinição de Senha
   if (isRecoveryMode) {
     return (
       <ResetPasswordScreen
@@ -479,7 +480,15 @@ export default function App() {
 
   // Tela de Login / Cadastro se não estiver autenticado
   if (!session || !profile) {
-    return <AuthScreen />;
+    return (
+      <AuthScreen
+        onAuthSuccess={async (user) => {
+          setLoading(true);
+          await fetchUserData(user);
+          showToast('Cadastro realizado com sucesso!');
+        }}
+      />
+    );
   }
 
   const hasBreak = Number(profile.dailyHoursMinutes) > 240;
@@ -1384,9 +1393,9 @@ function ResetPasswordScreen({ onSuccess }) {
   );
 }
 
-// --- TELA DE LOGIN / CADASTRO DIRETO NO SUPABASE ---
-function AuthScreen() {
-  const [isRegister, setIsRegister] = useState(true);
+// --- TELA DE LOGIN (PADRÃO) E CADASTRO ---
+function AuthScreen({ onAuthSuccess }) {
+  const [isRegister, setIsRegister] = useState(false); // Abre direto na tela de Login
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -1432,7 +1441,7 @@ function AuthScreen() {
         return;
       }
 
-      // Fluxo de Cadastro
+      // Fluxo de Cadastro (Primeiro Acesso)
       const { data: authData, error: signUpError } = await supabase.auth.signUp({ email, password });
       if (signUpError) throw signUpError;
       if (!authData?.user) throw new Error('Não foi possível criar o usuário.');
@@ -1454,6 +1463,11 @@ function AuthScreen() {
       });
 
       if (profileError) throw profileError;
+
+      // Avança imediatamente para o painel principal após gravar o perfil
+      if (onAuthSuccess) {
+        await onAuthSuccess(authData.user);
+      }
     } catch (err) {
       setErrorMsg(err.message || 'Erro na autenticação');
     } finally {
@@ -1463,51 +1477,31 @@ function AuthScreen() {
 
   return (
     <div className="min-h-screen bg-[#F4F6F9] flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-2xl w-full mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div
+        className={`${
+          isRegister ? 'max-w-2xl' : 'max-w-md'
+        } w-full mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden transition-all`}
+      >
         <div className="bg-[#0F4C81] px-8 py-6 text-white">
-          <div className="flex items-center gap-3 mb-2">
+          <div className="flex items-center gap-3 mb-1.5">
             <div className="bg-white/15 p-2 rounded-lg">
               <Clock className="w-6 h-6" />
             </div>
-            <h1 className="text-xl font-bold">Meu Ponto Web — Central do Colaborador</h1>
+            <div>
+              <h1 className="text-xl font-bold leading-tight">Meu Ponto Web</h1>
+              <span className="text-xs text-blue-200 font-medium">Central do Colaborador</span>
+            </div>
           </div>
-          <p className="text-blue-100 text-sm">
-            Conectado à nuvem com segurança por usuário (RLS).
+          <p className="text-blue-100 text-xs mt-2">
+            {isRegister
+              ? 'Preencha seus dados contratuais para criar sua conta.'
+              : isForgotPassword
+              ? 'Recupere o acesso à sua conta.'
+              : 'Faça login para registrar e acompanhar sua jornada.'}
           </p>
         </div>
 
-        <div className="flex border-b border-slate-200 bg-slate-50">
-          <button
-            type="button"
-            onClick={() => {
-              setIsRegister(true);
-              setIsForgotPassword(false);
-              setErrorMsg('');
-              setSuccessMsg('');
-            }}
-            className={`flex-1 py-3 text-sm font-bold border-b-2 transition cursor-pointer ${
-              isRegister ? 'border-[#0F4C81] text-[#0F4C81] bg-white' : 'border-transparent text-slate-500'
-            }`}
-          >
-            Primeiro Acesso (Criar Conta)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setIsRegister(false);
-              setIsForgotPassword(false);
-              setErrorMsg('');
-              setSuccessMsg('');
-            }}
-            className={`flex-1 py-3 text-sm font-bold border-b-2 transition cursor-pointer ${
-              !isRegister ? 'border-[#0F4C81] text-[#0F4C81] bg-white' : 'border-transparent text-slate-500'
-            }`}
-          >
-            Já Tenho Cadastro (Entrar)
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-8 space-y-6">
+        <form onSubmit={handleSubmit} className="p-8 space-y-5">
           {errorMsg && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
               {errorMsg}
@@ -1538,29 +1532,17 @@ function AuthScreen() {
                     className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
                   />
                 </div>
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsForgotPassword(false);
-                      setErrorMsg('');
-                      setSuccessMsg('');
-                    }}
-                    className="text-xs text-[#0F4C81] hover:underline font-semibold cursor-pointer"
-                  >
-                    ← Voltar para o login
-                  </button>
-                </div>
               </div>
             ) : (
               <div className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">E-mail cadastrado *</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">E-mail *</label>
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
+                    placeholder="seuemail@exemplo.com"
                     className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
                   />
                 </div>
@@ -1574,7 +1556,7 @@ function AuthScreen() {
                         setErrorMsg('');
                         setSuccessMsg('');
                       }}
-                      className="text-xs text-[#0F4C81] hover:underline font-semibold cursor-pointer"
+                      className="text-xs text-[#0F4C81] hover:underline font-medium cursor-pointer"
                     >
                       Esqueci minha senha
                     </button>
@@ -1584,6 +1566,7 @@ function AuthScreen() {
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
                     className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:border-[#0F4C81] focus:outline-none"
                   />
                 </div>
@@ -1832,9 +1815,57 @@ function AuthScreen() {
               : isForgotPassword
               ? 'Enviar Link de Recuperação'
               : isRegister
-              ? 'Salvar'
+              ? 'Salvar e Acessar Painel'
               : 'Entrar'}
           </button>
+
+          {/* RODAPÉ COMPACTO PARA ALTERNAR ENTRE LOGIN E CADASTRO */}
+          <div className="pt-3 border-t border-slate-100 text-center">
+            {isForgotPassword ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsForgotPassword(false);
+                  setErrorMsg('');
+                  setSuccessMsg('');
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0F4C81] cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Voltar para o login
+              </button>
+            ) : isRegister ? (
+              <p className="text-xs text-slate-500">
+                Já possui uma conta?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRegister(false);
+                    setErrorMsg('');
+                    setSuccessMsg('');
+                  }}
+                  className="text-[#0F4C81] font-bold hover:underline cursor-pointer"
+                >
+                  Fazer login
+                </button>
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500">
+                Primeiro acesso?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRegister(true);
+                    setErrorMsg('');
+                    setSuccessMsg('');
+                  }}
+                  className="text-[#0F4C81] font-bold hover:underline cursor-pointer"
+                >
+                  Criar cadastro
+                </button>
+              </p>
+            )}
+          </div>
         </form>
       </div>
     </div>
@@ -1855,7 +1886,6 @@ function SettingsForm({ profile, onSave, onDeleteAccount }) {
   const [autoBreakEnd, setAutoBreakEnd] = useState(profile.autoBreakEnd || '13:00');
   const [cltTolerance, setCltTolerance] = useState(profile.cltTolerance);
 
-  // Estados de confirmação de exclusão da conta
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteText, setDeleteText] = useState('');
   const [deleting, setDeleting] = useState(false);
