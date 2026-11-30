@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1765A6" />
+      <stop offset="55%" stop-color="#0F4C81" />
+      <stop offset="100%" stop-color="#082E52" />
+    </linearGradient>
+
+    
+    <linearGradient id="dialGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+
+    
+    <linearGradient id="badgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+
+    <filter id="dropShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#04192E" flood-opacity="0.35" />
+    </filter>
+  </defs>
+
+  
+  <rect width="512" height="512" rx="116" fill="url(#bgGrad)" />
+  <rect x="14" y="14" width="484" height="484" rx="104" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="4" />
+
+  
+  <circle cx="256" cy="256" r="172" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="3" />
+
+  
+  <circle cx="256" cy="256" r="142" fill="none" stroke="url(#dialGrad)" stroke-width="26" filter="url(#dropShadow)" />
+
+  
+  <line x1="256" y1="138" x2="256" y2="156" stroke="#93C5FD" stroke-width="10" stroke-linecap="round" />
+  <line x1="374" y1="256" x2="356" y2="256" stroke="#93C5FD" stroke-width="10" stroke-linecap="round" />
+  <line x1="256" y1="374" x2="256" y2="356" stroke="#93C5FD" stroke-width="10" stroke-linecap="round" />
+  <line x1="138" y1="256" x2="156" y2="256" stroke="#93C5FD" stroke-width="10" stroke-linecap="round" />
+
+  
+  <polyline points="256 172 256 256 318 286" fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="256" cy="256" r="16" fill="#38BDF8" />
+
+  
+  <g filter="url(#dropShadow)">
+    <circle cx="368" cy="364" r="64" fill="#0F4C81" />
+    <circle cx="368" cy="364" r="54" fill="url(#badgeGrad)" />
+    <polyline points="342 365 360 383 396 346" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>

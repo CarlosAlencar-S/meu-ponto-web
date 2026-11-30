@@ -7,6 +7,61 @@ import {
   Building2, Coffee, BadgeCheck, KeyRound, AlertTriangle, Mail, ArrowLeft
 } from 'lucide-react';
 
+// --- LOGOTIPO OFICIAL MEU PONTO WEB ---
+function BrandLogo({ size = 'md' }) {
+  const isLarge = size === 'lg';
+  return (
+    <div className="flex items-center gap-3 select-none">
+      <div
+        className={`${
+          isLarge ? 'w-12 h-12 rounded-2xl' : 'w-10 h-10 rounded-xl'
+        } bg-gradient-to-br from-white/25 to-white/5 p-1.5 border border-white/25 shadow-sm flex items-center justify-center shrink-0`}
+      >
+        <svg viewBox="0 0 64 64" className="w-full h-full">
+          <circle cx="32" cy="32" r="22" fill="none" stroke="#FFFFFF" strokeWidth="5" />
+          <polyline
+            points="32 19 32 32 41 37"
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="32" cy="32" r="3" fill="#7DD3FC" />
+          <circle cx="48" cy="48" r="11" fill="#0F4C81" />
+          <circle cx="48" cy="48" r="8.5" fill="#10B981" />
+          <polyline
+            points="44 48 47 51 52.5 45"
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+
+      <div>
+        <div className="flex items-center gap-2">
+          <span
+            className={`${
+              isLarge ? 'text-2xl' : 'text-lg'
+            } font-extrabold tracking-tight text-white leading-none`}
+          >
+            Meu<span className="text-sky-300">Ponto</span>
+          </span>
+          <span className="text-[10px] font-bold uppercase tracking-widest bg-emerald-400/20 text-emerald-200 border border-emerald-300/30 px-1.5 py-0.5 rounded">
+            Web
+          </span>
+        </div>
+        <span className="block text-[11px] text-blue-200/90 font-medium tracking-wide mt-1">
+          Central do Colaborador
+        </span>
+      </div>
+    </div>
+  );
+}
+
 // --- CONEXÃO COM SUPABASE ---
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -214,7 +269,6 @@ export default function App() {
 
       if (errContrato) throw errContrato;
 
-      // Se o perfil ainda não foi inserido (ex: durante o milissegundo do signUp), aguarda o callback direto
       if (!contrato) {
         setLoading(false);
         return;
@@ -509,17 +563,7 @@ export default function App() {
       {/* CABEÇALHO CORPORATIVO */}
       <header className="bg-[#0F4C81] text-white shadow-md no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="bg-white/15 p-2 rounded-lg">
-              <Clock className="w-6 h-6 text-white" />
-            </div>
-            <div>
-              <h1 className="font-bold text-lg tracking-tight leading-none">Meu Ponto Web</h1>
-              <span className="text-[11px] text-blue-200 uppercase tracking-wider font-medium">
-                Central do Colaborador • Nuvem Conectada
-              </span>
-            </div>
-          </div>
+          <BrandLogo size="md" />
 
           <div className="flex items-center gap-3 sm:gap-5">
             <button
@@ -1395,7 +1439,7 @@ function ResetPasswordScreen({ onSuccess }) {
 
 // --- TELA DE LOGIN (PADRÃO) E CADASTRO ---
 function AuthScreen({ onAuthSuccess }) {
-  const [isRegister, setIsRegister] = useState(false); // Abre direto na tela de Login
+  const [isRegister, setIsRegister] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -1464,7 +1508,6 @@ function AuthScreen({ onAuthSuccess }) {
 
       if (profileError) throw profileError;
 
-      // Avança imediatamente para o painel principal após gravar o perfil
       if (onAuthSuccess) {
         await onAuthSuccess(authData.user);
       }
@@ -1483,16 +1526,8 @@ function AuthScreen({ onAuthSuccess }) {
         } w-full mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden transition-all`}
       >
         <div className="bg-[#0F4C81] px-8 py-6 text-white">
-          <div className="flex items-center gap-3 mb-1.5">
-            <div className="bg-white/15 p-2 rounded-lg">
-              <Clock className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold leading-tight">Meu Ponto Web</h1>
-              <span className="text-xs text-blue-200 font-medium">Central do Colaborador</span>
-            </div>
-          </div>
-          <p className="text-blue-100 text-xs mt-2">
+          <BrandLogo size="lg" />
+          <p className="text-blue-100 text-xs mt-3">
             {isRegister
               ? 'Preencha seus dados contratuais para criar sua conta.'
               : isForgotPassword
