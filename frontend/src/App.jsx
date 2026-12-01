@@ -506,6 +506,11 @@ export default function App() {
     const absenceAndDelayDeductions = (totalNegative / 60) * hourlyRate;
     const estimatedNetSalary = Math.max(0, profile.baseSalary + overtimeEarnings - absenceAndDelayDeductions);
 
+    // Progresso da meta mensal de horas trabalhadas
+    const monthlyTargetMinutes = (Number(profile.monthlyHours) || 100) * 60;
+    const remainingMonthlyMinutes = Math.max(0, monthlyTargetMinutes - totalWorked);
+    const progressPercent = Math.min(100, Math.round((totalWorked / monthlyTargetMinutes) * 100));
+
     return {
       startDate,
       endDate,
@@ -514,6 +519,7 @@ export default function App() {
       totalAuthorizedOvertime, totalBankPositive, totalNegative,
       unjustifiedAbsences, justifiedAbsences,
       hourlyRate, overtimeEarnings, absenceAndDelayDeductions, estimatedNetSalary,
+      monthlyTargetMinutes, remainingMonthlyMinutes, progressPercent,
     };
   }, [records, profile, selectedMonth]);
 
@@ -838,7 +844,8 @@ export default function App() {
         {/* ABA 1: DASHBOARD */}
         {activeTab === 'dashboard' && monthSummary && (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              {/* CARD 1: PREVISÃO A RECEBER */}
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs relative overflow-hidden">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -868,6 +875,50 @@ export default function App() {
                 </div>
               </div>
 
+              {/* CARD 2: HORAS TRABALHADAS + BARRA DE PROGRESSO */}
+              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Horas Trabalhadas
+                    </span>
+                    <div className="p-2 bg-sky-50 text-[#0F4C81] rounded-lg">
+                      <CheckCircle2 className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-2xl font-bold font-mono text-slate-900">
+                      {minutesToTime(monthSummary.totalWorked)}h
+                    </span>
+                    <span className="text-xs text-slate-400 font-mono">
+                      / {profile.monthlyHours}h
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 space-y-1.5">
+                  <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        monthSummary.progressPercent >= 100 ? 'bg-emerald-500' : 'bg-[#0F4C81]'
+                      }`}
+                      style={{ width: `${monthSummary.progressPercent}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-[#0F4C81]">
+                      {monthSummary.progressPercent}% concluído
+                    </span>
+                    <span className="text-slate-500 font-medium">
+                      {monthSummary.remainingMonthlyMinutes > 0
+                        ? `Faltam ${minutesToTime(monthSummary.remainingMonthlyMinutes)}h`
+                        : 'Meta atingida!'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* CARD 3: SALDO DE HORAS */}
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -906,6 +957,7 @@ export default function App() {
                 </div>
               </div>
 
+              {/* CARD 4: FALTAS INJUSTIFICADAS */}
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -928,6 +980,7 @@ export default function App() {
                 </p>
               </div>
 
+              {/* CARD 5: FALTAS JUSTIFICADAS */}
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
